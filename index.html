@@ -1,0 +1,1023 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AR Jewellery Engine - Asset Pipeline</title>
+
+  <!-- MediaPipe -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+  <!-- Three.js Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    /* ============================================================
+       CSS — Premium dark aesthetic with glassmorphism
+       ============================================================ */
+    :root {
+      --bg-color: #08090d; --panel-bg: rgba(13, 17, 24, 0.85); --panel-border: rgba(255, 255, 255, 0.1);
+      --text-primary: #f1f5f9; --text-secondary: #94a3b8; --text-dim: #64748b;
+      --accent-cyan: #00f3ff; --accent-green: #10b981; --accent-red: #ef4444;
+      --accent-yellow: #f59e0b; --accent-magenta: #d946ef; --accent-orange: #f97316;
+      --font-mono: 'SF Mono', 'Fira Code', 'Courier New', Courier, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body { background-color: var(--bg-color); color: var(--text-primary); font-family: system-ui, -apple-system, sans-serif; overflow: hidden; width: 100vw; height: 100vh; }
+    .app-container { position: relative; width: 100%; height: 100%; }
+    
+    video#webcam { display: none; }
+    canvas#video_canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; pointer-events: none; }
+    canvas#three_canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+    canvas#overlay_canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; }
+
+    /* ---- Glassmorphism Panels ---- */
+    .glass-panel { position: absolute; background: var(--panel-bg); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--panel-border); border-radius: 14px; color: var(--text-primary); box-shadow: 0 12px 40px rgba(0,0,0,0.55); z-index: 10; transition: opacity 0.3s ease, transform 0.3s ease; }
+    .glass-panel.hidden { opacity: 0; pointer-events: none; transform: translateY(-8px); }
+    .glass-panel.fast-hidden { display: none !important; }
+
+    /* ---- Debug Panel ---- */
+    .debug-panel { top: 16px; left: 16px; width: 310px; padding: 16px 18px; font-family: var(--font-mono); font-size: 11px; line-height: 1.45; pointer-events: none; }
+    .debug-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent-cyan); margin-bottom: 12px; padding-bottom: 7px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center; }
+    .debug-section { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.15em; color: var(--text-dim); margin-top: 10px; margin-bottom: 6px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.05); }
+    .debug-row { display: flex; justify-content: space-between; margin-bottom: 5px; }
+    .debug-label { color: var(--text-secondary); }
+    .debug-value { color: var(--text-primary); text-align: right; font-weight: 600; }
+    
+    .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background-color: var(--accent-red); margin-right: 5px; vertical-align: middle; }
+    .status-dot.active { background-color: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 8px; font-weight: bold; text-transform: uppercase; background: rgba(0,243,255,0.15); color: var(--accent-cyan); border: 1px solid rgba(0,243,255,0.3); }
+
+    /* State colors for text */
+    .state-stable { color: var(--accent-green); }
+    .state-tracking { color: var(--accent-cyan); }
+    .state-predicted { color: var(--accent-yellow); }
+    .state-returning { color: var(--accent-yellow); }
+    .state-occluded { color: var(--accent-orange); }
+    .state-lost { color: var(--accent-red); }
+    .state-searching { color: var(--text-dim); }
+
+    .debug-value.success { color: var(--accent-green); }
+    .debug-value.warning { color: var(--accent-red); }
+
+    .shortcuts-panel { bottom: 16px; left: 16px; padding: 12px 16px; font-size: 11px; }
+    .shortcut-item { display: flex; align-items: center; margin-bottom: 6px; }
+    .shortcut-key { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); border-radius: 5px; padding: 1px 5px; font-family: var(--font-mono); font-weight: bold; font-size: 10px; color: var(--accent-cyan); margin-right: 8px; min-width: 26px; text-align: center; }
+    .shortcut-desc { color: var(--text-secondary); }
+
+    .frozen-badge { position: absolute; top: 16px; right: 16px; z-index: 20; background: rgba(239,68,68,0.25); border: 1px solid rgba(239,68,68,0.5); border-radius: 8px; padding: 6px 14px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--accent-red); opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+    .frozen-badge.visible { opacity: 1; }
+    
+    .calib-badge { position: absolute; top: 16px; right: 16px; z-index: 20; background: rgba(217, 70, 239, 0.25); border: 1px solid rgba(217, 70, 239, 0.5); border-radius: 8px; padding: 6px 14px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--accent-magenta); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+    .calib-badge.visible { opacity: 1; }
+
+    /* ---- Calibration Toolbox ---- */
+    .calib-toolbox { top: 50px; right: 50px; width: 360px; display: flex; flex-direction: column; pointer-events: auto; max-height: calc(100vh - 100px); }
+    .calib-header { padding: 12px 16px; border-bottom: 1px solid var(--panel-border); cursor: grab; display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.2); border-top-left-radius: 14px; border-top-right-radius: 14px; }
+    .calib-header:active { cursor: grabbing; }
+    .calib-title { font-weight: 700; color: var(--accent-magenta); font-size: 14px; pointer-events: none; }
+    .calib-body { padding: 16px; overflow-y: auto; font-size: 11px; }
+    .calib-body::-webkit-scrollbar { width: 4px; }
+    .calib-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
+
+    .control-group { margin-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 12px; }
+    .control-row { display: flex; align-items: center; margin-bottom: 8px; justify-content: space-between; }
+    .control-label { width: 80px; color: var(--text-secondary); font-family: var(--font-mono); font-size: 9px; }
+    input[type=range] { flex: 1; margin: 0 10px; -webkit-appearance: none; background: transparent; }
+    input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px; }
+    input[type=range]::-webkit-slider-thumb { height: 12px; width: 12px; border-radius: 50%; background: var(--accent-cyan); cursor: pointer; -webkit-appearance: none; margin-top: -4px; }
+    input[type=number] { width: 50px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.2); color: var(--accent-cyan); font-family: var(--font-mono); font-size: 10px; padding: 3px; border-radius: 4px; text-align: right; }
+    .btn { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: var(--text-primary); padding: 6px 10px; border-radius: 6px; font-size: 10px; cursor: pointer; transition: background 0.2s; }
+    .btn:hover { background: rgba(255,255,255,0.2); }
+    .btn-primary { background: rgba(217, 70, 239, 0.2); border-color: var(--accent-magenta); color: var(--accent-magenta); }
+    .btn-primary:hover { background: rgba(217, 70, 239, 0.3); }
+    .btn-row { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+    .anchor-selector { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+    .anchor-tab { padding: 4px 8px; background: rgba(255,255,255,0.05); border-radius: 4px; font-size: 10px; font-family: var(--font-mono); cursor: pointer; border: 1px solid transparent; color: var(--text-secondary); }
+    .anchor-tab.active { background: rgba(0,243,255,0.15); border-color: var(--accent-cyan); color: var(--accent-cyan); }
+    .anchor-tab.locked { border-color: var(--accent-red); color: var(--accent-red); }
+
+    /* ---- Model Browser ---- */
+    .model-browser { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 12px; }
+    .model-browser::-webkit-scrollbar { height: 4px; }
+    .model-browser::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); }
+    .model-card { flex-shrink: 0; width: 75px; height: 75px; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s; }
+    .model-card:hover { border-color: var(--accent-cyan); background: rgba(0,243,255,0.1); }
+    .model-card.active { border-color: var(--accent-magenta); background: rgba(217, 70, 239, 0.15); box-shadow: 0 0 10px rgba(217, 70, 239, 0.3); }
+    .model-icon { font-size: 22px; margin-bottom: 2px; }
+    .model-name { font-size: 8px; font-family: var(--font-mono); text-align: center; color: var(--text-secondary); max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* ---- Loading Overlay ---- */
+    .loading-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: var(--bg-color); z-index: 100; display: flex; flex-direction: column; justify-content: center; align-items: center; transition: opacity 0.6s; }
+    .loading-overlay.fade-out { opacity: 0; visibility: hidden; }
+    .loading-spinner { width: 56px; height: 56px; border: 3px solid rgba(0,243,255,0.06); border-left-color: var(--accent-cyan); border-radius: 50%; animation: spin 0.9s infinite; margin-bottom: 22px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+
+  <div class="app-container" id="app-container">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="video_canvas"></canvas>
+    <canvas id="three_canvas"></canvas>
+    <canvas id="overlay_canvas"></canvas>
+
+    <!-- Debug Panel -->
+    <div class="glass-panel debug-panel" id="debug-panel">
+      <div class="debug-title"><span>AR Engine</span><span class="badge">Engine v6 (Pipeline)</span></div>
+      <div class="debug-section">System</div>
+      <div class="debug-row"><span class="debug-label">Status</span><span class="debug-value" id="dbg-status"><span class="status-dot" id="status-dot"></span><span id="val-status">Initializing</span></span></div>
+      <div class="debug-row"><span class="debug-label">Tracker FPS</span><span class="debug-value" id="val-fps">0</span></div>
+      <div class="debug-row"><span class="debug-label">Face</span><span class="debug-value" id="val-detected">—</span></div>
+      
+      <div class="debug-section">Three.js Render</div>
+      <div class="debug-row"><span class="debug-label">Render FPS</span><span class="debug-value" id="val-renderfps">0</span></div>
+      <div class="debug-row"><span class="debug-label">Draw Calls</span><span class="debug-value" id="val-draws">0</span></div>
+      <div class="debug-row"><span class="debug-label">Triangles</span><span class="debug-value" id="val-tris">0</span></div>
+
+      <div class="debug-section">Visibility States</div>
+      <div class="debug-row"><span class="debug-label">Left Ear</span><span class="debug-value" id="state-leftEar">—</span></div>
+      <div class="debug-row"><span class="debug-label">Right Ear</span><span class="debug-value" id="state-rightEar">—</span></div>
+      <div class="debug-row"><span class="debug-label">Neck</span><span class="debug-value" id="state-neckCenter">—</span></div>
+      <div class="debug-row"><span class="debug-label">Chin</span><span class="debug-value" id="state-chin">—</span></div>
+      <div class="debug-row"><span class="debug-label">Nose</span><span class="debug-value" id="state-nose">—</span></div>
+    </div>
+
+    <!-- Shortcuts Panel -->
+    <div class="glass-panel shortcuts-panel" id="shortcuts-panel">
+      <div class="shortcut-item"><span class="shortcut-key">C</span><span class="shortcut-desc">Toggle Calibration Mode</span></div>
+      <div class="shortcut-item"><span class="shortcut-key">M</span><span class="shortcut-desc">Mirror Webcam</span></div>
+      <div class="shortcut-item"><span class="shortcut-key">F</span><span class="shortcut-desc">Freeze Frame</span></div>
+      <div class="shortcut-item"><span class="shortcut-key">H</span><span class="shortcut-desc">Hide UI</span></div>
+    </div>
+
+    <div class="frozen-badge" id="frozen-badge">⏸ Frozen</div>
+    <div class="calib-badge" id="calib-badge">⚙ Calibration Mode Active</div>
+
+    <!-- Calibration Toolbox -->
+    <div class="glass-panel calib-toolbox hidden" id="calib-toolbox">
+      <div class="calib-header" id="calib-drag-handle"><span class="calib-title">Developer Toolbox</span><span class="badge">Ctrl+S to Save</span></div>
+      <div class="calib-body" id="calib-body"></div>
+    </div>
+  </div>
+
+  <input type="file" id="json-upload" style="display:none;" accept=".json" />
+
+  <div class="loading-overlay" id="loading-overlay">
+    <div class="loading-spinner"></div>
+    <div class="loading-text" id="loading-text">Booting WebGL Engine</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+
+    // =========================================================================
+    // MODULE: MathUtils (AR Tracking Math)
+    // =========================================================================
+    const MathUtils = {
+      distance(a, b) { const dx=a.x-b.x, dy=a.y-b.y, dz=a.z-b.z; return Math.sqrt(dx*dx+dy*dy+dz*dz); },
+      distance2D(a, b) { const dx=a.x-b.x, dy=a.y-b.y; return Math.sqrt(dx*dx+dy*dy); },
+      length(v) { return Math.sqrt(v.x*v.x + v.y*v.y + v.z*v.z); },
+      normalize(v, out) { const len = this.length(v); if(len<1e-10){out.x=0;out.y=0;out.z=0;}else{const i=1/len;out.x=v.x*i;out.y=v.y*i;out.z=v.z*i;} },
+      cross(v1, v2, out) { out.x = v1.y*v2.z - v1.z*v2.y; out.y = v1.z*v2.x - v1.x*v2.z; out.z = v1.x*v2.y - v1.y*v2.x; },
+      dot(a, b) { return a.x*b.x + a.y*b.y + a.z*b.z; },
+      averagePoints(landmarks, indices, out) { let sx=0, sy=0, sz=0; for(let i=0; i<indices.length; i++) { const p=landmarks[indices[i]]; sx+=p.x; sy+=p.y; sz+=p.z; } const i=1/indices.length; out.x=sx*i; out.y=sy*i; out.z=sz*i; },
+      copyVec3(src, dst) { dst.x=src.x; dst.y=src.y; dst.z=src.z; },
+      vec3(x=0, y=0, z=0) { return {x, y, z}; },
+      deg2rad: Math.PI / 180, rad2deg: 180 / Math.PI,
+      lerp(a, b, t) { return a + (b - a) * t; },
+      rotateVectorAroundAxis(v, k, theta, out) {
+        const cosT = Math.cos(theta), sinT = Math.sin(theta); const dotKV = this.dot(k, v); const kxv = this.vec3(); this.cross(k, v, kxv);
+        out.x = v.x*cosT + kxv.x*sinT + k.x*dotKV*(1-cosT); out.y = v.y*cosT + kxv.y*sinT + k.y*dotKV*(1-cosT); out.z = v.z*cosT + kxv.z*sinT + k.z*dotKV*(1-cosT);
+      },
+      applyEulerRotation(right, up, forward, rx, ry, rz) {
+        rx *= this.deg2rad; ry *= this.deg2rad; rz *= this.deg2rad;
+        this.rotateVectorAroundAxis(up, right, rx, up); this.rotateVectorAroundAxis(forward, right, rx, forward);
+        this.rotateVectorAroundAxis(right, up, ry, right); this.rotateVectorAroundAxis(forward, up, ry, forward);
+        this.rotateVectorAroundAxis(right, forward, rz, right); this.rotateVectorAroundAxis(up, forward, rz, up);
+        this.normalize(right, right); this.normalize(up, up); this.normalize(forward, forward);
+      }
+    };
+
+    // =========================================================================
+    // MODULE: OneEuroFilter
+    // =========================================================================
+    const OneEuroFilter = {
+      create(minCutoff=1.0, beta=0.007, dCutoff=1.0) {
+        return {
+          minCutoff, beta, dCutoff, _prevValue:0, _prevDerivative:0, _prevTimestamp:-1, _initialized:false,
+          _alpha(cutoff, dt) { const tau = 1/(2*Math.PI*cutoff); return 1/(1+tau/dt); },
+          filter(value, timestamp) {
+            if(!this._initialized) { this._prevValue=value; this._prevDerivative=0; this._prevTimestamp=timestamp; this._initialized=true; return value; }
+            const dt = Math.max((timestamp - this._prevTimestamp)/1000, 1e-6); this._prevTimestamp = timestamp;
+            const dAlpha = this._alpha(this.dCutoff, dt), rawDerivative = (value - this._prevValue)/dt;
+            this._prevDerivative = dAlpha*rawDerivative + (1-dAlpha)*this._prevDerivative;
+            const cutoff = this.minCutoff + this.beta*Math.abs(this._prevDerivative), a = this._alpha(cutoff, dt);
+            this._prevValue = a*value + (1-a)*this._prevValue; return this._prevValue;
+          },
+          reset() { this._initialized = false; }
+        };
+      },
+      createAnchorFilterSet() { return { px: this.create(1.7, 0.01, 1.0), py: this.create(1.7, 0.01, 1.0), pz: this.create(1.7, 0.01, 1.0), scale: this.create(0.6, 0.002, 1.0) }; }
+    };
+
+    // =========================================================================
+    // MODULE: CalibrationManager (Generic Offsets)
+    // =========================================================================
+    const CalibrationManager = {
+      profiles: {}, currentProfile: 'Default', selectedAnchor: 'leftEar', mirrorWebcam: false,
+      _createDefaultTransform() { return { offset: {x:0, y:0, z:0}, rotation: {x:0, y:0, z:0}, scale: 1.0, locked: false,
+                                           metalness: 0.8, roughness: 0.2, envMapIntensity: 1.0 }; },
+      init() {
+        this.profiles['Default'] = { leftEar: this._createDefaultTransform(), rightEar: this._createDefaultTransform(), neckCenter: this._createDefaultTransform(), chin: this._createDefaultTransform(), nose: this._createDefaultTransform() };
+        if(localStorage.getItem('calib_profiles_v6')) { try { this.profiles = JSON.parse(localStorage.getItem('calib_profiles_v6')); } catch(e) {} }
+      },
+      getState(anchorName) {
+        if (!this.profiles[this.currentProfile]) this.currentProfile = 'Default';
+        if (!this.profiles[this.currentProfile][anchorName]) this.profiles[this.currentProfile][anchorName] = this._createDefaultTransform();
+        return this.profiles[this.currentProfile][anchorName];
+      },
+      save() { localStorage.setItem('calib_profiles_v6', JSON.stringify(this.profiles)); }
+    };
+
+    // =========================================================================
+    // MODULE: Visibility, Occlusion, Prediction & Lifecycle
+    // =========================================================================
+    const CONFIDENCE = { VERY_HIGH: 4, HIGH: 3, MEDIUM: 2, LOW: 1, LOST: 0 };
+    const STATE = { SEARCHING: 'SEARCHING', TRACKING: 'TRACKING', STABLE: 'STABLE', PREDICTED: 'PREDICTED', OCCLUDED: 'OCCLUDED', LOST: 'LOST', RETURNING: 'RETURNING' };
+    
+    const VisibilityManager = {
+      evaluate(key, rawLm, yaw, roll, lmList, indices) {
+        let conf = CONFIDENCE.HIGH;
+        let outOfBounds = false;
+        if (indices) { for(let i=0; i<indices.length; i++) { const p = lmList[indices[i]]; if(p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) { outOfBounds = true; break; } } }
+        if (outOfBounds) return CONFIDENCE.LOST;
+        const yawDeg = yaw * MathUtils.rad2deg;
+        if (key === 'leftEar' && yawDeg < -35) conf = CONFIDENCE.LOW; if (key === 'leftEar' && yawDeg < -50) return CONFIDENCE.LOST;
+        if (key === 'rightEar' && yawDeg > 35) conf = CONFIDENCE.LOW; if (key === 'rightEar' && yawDeg > 50) return CONFIDENCE.LOST;
+        if (key === 'neckCenter') conf = CONFIDENCE.HIGH;
+        return conf;
+      }
+    };
+
+    const OcclusionManager = { evaluate(key, pitch) { const pitchDeg = pitch * MathUtils.rad2deg; if (key === 'neckCenter' && pitchDeg > 20) return true; return false; } };
+
+    const PredictionManager = {
+      MAX_PREDICT_FRAMES: 15,
+      update(anchor, isStable) {
+        if (isStable) {
+          anchor.velocity.x = anchor.position.x - anchor.lastStablePosition.x; anchor.velocity.y = anchor.position.y - anchor.lastStablePosition.y; anchor.velocity.z = anchor.position.z - anchor.lastStablePosition.z;
+          MathUtils.copyVec3(anchor.position, anchor.lastStablePosition); anchor.predictFrames = 0;
+        } else if (anchor.predictFrames < this.MAX_PREDICT_FRAMES) {
+          anchor.position.x += anchor.velocity.x; anchor.position.y += anchor.velocity.y; anchor.position.z += anchor.velocity.z;
+          anchor.velocity.x *= 0.85; anchor.velocity.y *= 0.85; anchor.velocity.z *= 0.85; anchor.predictFrames++;
+        }
+      }
+    };
+
+    const AnchorLifecycleManager = {
+      update(anchor, conf, isOccluded) {
+        const prev = anchor.state;
+        if (conf === CONFIDENCE.LOST) {
+          if (isOccluded) { anchor.state = STATE.OCCLUDED; anchor.targetOpacity = 0.0; }
+          else { anchor.state = (prev === STATE.STABLE || prev === STATE.TRACKING || prev === STATE.PREDICTED) && anchor.predictFrames < PredictionManager.MAX_PREDICT_FRAMES ? STATE.PREDICTED : STATE.LOST; anchor.targetOpacity = anchor.state === STATE.PREDICTED ? 0.4 : 0.0; }
+        } else if (conf <= CONFIDENCE.LOW) { anchor.state = STATE.TRACKING; anchor.targetOpacity = 0.6; }
+        else {
+          if (isOccluded) { anchor.state = STATE.OCCLUDED; anchor.targetOpacity = 0.0; }
+          else { if (prev === STATE.LOST || prev === STATE.OCCLUDED) anchor.state = STATE.RETURNING; else anchor.state = STATE.STABLE; anchor.targetOpacity = 1.0; }
+        }
+        const fadeSpeed = anchor.state === STATE.OCCLUDED ? 0.2 : (anchor.state === STATE.RETURNING ? 0.3 : 0.1);
+        anchor.opacity = MathUtils.lerp(anchor.opacity, anchor.targetOpacity, fadeSpeed);
+        if (anchor.opacity > 0.95 && anchor.state === STATE.RETURNING) anchor.state = STATE.STABLE;
+        if (anchor.opacity < 0.05 && (anchor.state === STATE.LOST || anchor.state === STATE.OCCLUDED)) { anchor.opacity = 0; if (anchor.state !== STATE.OCCLUDED) anchor.state = STATE.SEARCHING; }
+      },
+      getStateColor(state, alpha=1.0) {
+        switch(state) { case STATE.STABLE: return `rgba(16,185,129,${alpha})`; case STATE.TRACKING: return `rgba(0,243,255,${alpha})`; case STATE.RETURNING: case STATE.PREDICTED: return `rgba(245,158,11,${alpha})`; case STATE.OCCLUDED: return `rgba(249,115,22,${alpha})`; case STATE.LOST: return `rgba(239,68,68,${alpha})`; default: return `rgba(100,116,139,${alpha})`; }
+      },
+      getStateCSSClass(state) {
+        switch(state) { case STATE.STABLE: return 'state-stable'; case STATE.TRACKING: return 'state-tracking'; case STATE.RETURNING: return 'state-returning'; case STATE.PREDICTED: return 'state-predicted'; case STATE.OCCLUDED: return 'state-occluded'; case STATE.LOST: return 'state-lost'; default: return 'state-searching'; }
+      }
+    };
+
+    // =========================================================================
+    // MODULE: AnchorManager (MediaPipe processing)
+    // =========================================================================
+    const AnchorManager = {
+      LEFT_EAR:  [234, 127, 93, 132, 58], RIGHT_EAR: [454, 356, 323, 361, 288], NECK_JAW:  [152, 172, 397],
+      LM_FOREHEAD: 10, LM_CHIN: 152, LM_NOSE_TIP: 4, LM_LEFT_TEMPLE: 127, LM_RIGHT_TEMPLE: 356,
+      anchors: null, _filters: null,
+      _headRight: MathUtils.vec3(), _headUp: MathUtils.vec3(), _headForward: MathUtils.vec3(), headYaw: 0, headPitch: 0, headRoll: 0,
+      
+      init() {
+        this.anchors = { leftEar: this._createAnchor(), rightEar: this._createAnchor(), neckCenter: this._createAnchor(), chin: this._createAnchor(), nose: this._createAnchor() };
+        this._filters = { leftEar: OneEuroFilter.createAnchorFilterSet(), rightEar: OneEuroFilter.createAnchorFilterSet(), neckCenter: OneEuroFilter.createAnchorFilterSet(), chin: OneEuroFilter.createAnchorFilterSet(), nose: OneEuroFilter.createAnchorFilterSet() };
+      },
+      _createAnchor() { return { position: MathUtils.vec3(), forward: MathUtils.vec3(0,0,1), right: MathUtils.vec3(1,0,0), up: MathUtils.vec3(0,1,0), scale: 1.0, rawScreenPos: MathUtils.vec3(), state: STATE.SEARCHING, opacity: 0, targetOpacity: 0, lastStablePosition: MathUtils.vec3(), velocity: MathUtils.vec3(), predictFrames: 0 }; },
+      
+      update(lm, rawLM) {
+        const t = performance.now();
+        const fh = lm[this.LM_FOREHEAD], ch = lm[this.LM_CHIN];
+        const vX = ch.x-fh.x, vY = ch.y-fh.y, vZ = ch.z-fh.z;
+        let tH = MathUtils.vec3(), tRawL = MathUtils.vec3(), tRawR = MathUtils.vec3();
+        MathUtils.averagePoints(lm, this.LEFT_EAR, tRawL); MathUtils.averagePoints(lm, this.RIGHT_EAR, tRawR);
+        tH.x = tRawR.x - tRawL.x; tH.y = tRawR.y - tRawL.y; tH.z = tRawR.z - tRawL.z;
+
+        const fwd = MathUtils.vec3(), right = MathUtils.vec3(), up = MathUtils.vec3();
+        MathUtils.cross({x:vX, y:vY, z:vZ}, tH, fwd); MathUtils.normalize(fwd, fwd);
+        MathUtils.cross({x:-vX, y:-vY, z:-vZ}, fwd, right); MathUtils.normalize(right, right);
+        MathUtils.cross(fwd, right, up); MathUtils.normalize(up, up);
+        MathUtils.copyVec3(right, this._headRight); MathUtils.copyVec3(up, this._headUp); MathUtils.copyVec3(fwd, this._headForward);
+
+        this.headYaw = Math.atan2(fwd.x, -fwd.z); this.headPitch = Math.atan2(fwd.y, -fwd.z); this.headRoll = Math.atan2(right.y, right.x);
+        const faceScale = MathUtils.distance(lm[this.LM_LEFT_TEMPLE], lm[this.LM_RIGHT_TEMPLE]) / 220;
+        const lFwd = MathUtils.vec3(-right.x, -right.y, -right.z), rFwd = MathUtils.vec3(right.x, right.y, right.z);
+        const neckRaw = MathUtils.vec3(); MathUtils.averagePoints(lm, this.NECK_JAW, neckRaw); neckRaw.y += 30 * faceScale;
+
+        this._processAnchorPipeline('leftEar', tRawL, lFwd, fwd, up, faceScale, t, rawLM, this.LEFT_EAR);
+        this._processAnchorPipeline('rightEar', tRawR, rFwd, fwd, up, faceScale, t, rawLM, this.RIGHT_EAR);
+        this._processAnchorPipeline('chin', ch, fwd, right, up, faceScale, t, rawLM, [this.LM_CHIN]);
+        this._processAnchorPipeline('nose', lm[this.LM_NOSE_TIP], fwd, right, up, faceScale, t, rawLM, [this.LM_NOSE_TIP]);
+        this._processAnchorPipeline('neckCenter', neckRaw, fwd, right, up, faceScale, t, rawLM, this.NECK_JAW);
+      },
+      
+      _processAnchorPipeline(key, rawPos, bFwd, bRight, bUp, baseScale, t, rawLM, indices) {
+        const a = this.anchors[key], f = this._filters[key], cal = CalibrationManager.getState(key);
+        if (cal.locked && App.state.frozen) return;
+        const conf = VisibilityManager.evaluate(key, rawPos, this.headYaw, this.headRoll, rawLM, indices);
+        const isOccluded = OcclusionManager.evaluate(key, this.headPitch);
+        AnchorLifecycleManager.update(a, conf, isOccluded);
+
+        if (a.state === STATE.STABLE || a.state === STATE.TRACKING || a.state === STATE.RETURNING) {
+          const px = f.px.filter(rawPos.x, t), py = f.py.filter(rawPos.y, t), pz = f.pz.filter(rawPos.z, t), s = f.scale.filter(baseScale, t);
+          MathUtils.copyVec3(rawPos, a.rawScreenPos);
+          MathUtils.copyVec3(bRight, a.right); MathUtils.copyVec3(bUp, a.up); MathUtils.copyVec3(bFwd, a.forward);
+          MathUtils.applyEulerRotation(a.right, a.up, a.forward, cal.rotation.x, cal.rotation.y, cal.rotation.z);
+          const ox = cal.offset.x * s, oy = cal.offset.y * s, oz = cal.offset.z * s;
+          a.position.x = px + a.right.x * ox + a.up.x * oy + a.forward.x * oz; a.position.y = py + a.right.y * ox + a.up.y * oy + a.forward.y * oz; a.position.z = pz + a.right.z * ox + a.up.z * oy + a.forward.z * oz;
+          a.scale = s * cal.scale;
+          PredictionManager.update(a, true);
+        } else if (a.state === STATE.PREDICTED) {
+          PredictionManager.update(a, false);
+        }
+      }
+    };
+
+    // =========================================================================
+    // MODULE: JewelleryAssetProcessor
+    // =========================================================================
+    const JewelleryAssetProcessor = {
+      classify(scene, path) {
+        const lowerPath = path.toLowerCase();
+        if (lowerPath.includes('necklace') || lowerPath.includes('chain') || lowerPath.includes('gold')) {
+          return 'necklace';
+        }
+        
+        let meshCount = 0;
+        scene.traverse(child => { if (child.isMesh) meshCount++; });
+        
+        // Let's compute geometry bounds
+        const bbox = new THREE.Box3().setFromObject(scene);
+        const size = new THREE.Vector3();
+        bbox.getSize(size);
+        
+        if (size.x > 5.0 && size.z > 5.0 && lowerPath.includes('necklace')) {
+          return 'necklace';
+        }
+        
+        // Simple pair heuristic: if we have multiple meshes split across X axis
+        if (meshCount >= 2) {
+          let leftSide = 0, rightSide = 0;
+          scene.traverse(child => {
+            if (child.isMesh) {
+              const b = new THREE.Box3().setFromObject(child);
+              const c = new THREE.Vector3(); b.getCenter(c);
+              if (c.x < -0.1) leftSide++;
+              if (c.x > 0.1) rightSide++;
+            }
+          });
+          if (leftSide > 0 && rightSide > 0) return 'earring_pair';
+        }
+        
+        return 'single_earring';
+      },
+      
+      autoPivot(scene) {
+        const bbox = new THREE.Box3().setFromObject(scene);
+        const center = new THREE.Vector3();
+        bbox.getCenter(center);
+        
+        // Offset all child geometries by the same common center vector to keep their relative layout intact
+        scene.traverse(child => {
+          if (child.isMesh && child.geometry) {
+            child.geometry.translate(-center.x, -center.y, -center.z);
+          }
+        });
+      },
+
+      splitEarringPair(scene) {
+        const leftGroup = scene.clone(); leftGroup.name = 'Left_Split';
+        const rightGroup = scene.clone(); rightGroup.name = 'Right_Split';
+        
+        const bbox = new THREE.Box3().setFromObject(scene);
+        const center = new THREE.Vector3();
+        bbox.getCenter(center);
+        
+        leftGroup.traverse(child => {
+          if (child.isMesh) {
+            const mBox = new THREE.Box3().setFromObject(child);
+            const mCenter = new THREE.Vector3(); mBox.getCenter(mCenter);
+            if (mCenter.x > center.x) {
+              child.visible = false;
+            }
+          }
+        });
+        
+        rightGroup.traverse(child => {
+          if (child.isMesh) {
+            const mBox = new THREE.Box3().setFromObject(child);
+            const mCenter = new THREE.Vector3(); mBox.getCenter(mCenter);
+            if (mCenter.x < center.x) {
+              child.visible = false;
+            }
+          }
+        });
+        
+        this.autoPivot(leftGroup);
+        this.autoPivot(rightGroup);
+        return { left: leftGroup, right: rightGroup };
+      },
+
+      applyNecklaceCulling(scene, frontOnly) {
+        // Necklace Z culling: hides back link elements
+        const bbox = new THREE.Box3().setFromObject(scene);
+        const center = new THREE.Vector3(); bbox.getCenter(center);
+        
+        scene.traverse(child => {
+          if (child.isMesh) {
+            const childBox = new THREE.Box3().setFromObject(child);
+            const childCenter = new THREE.Vector3(); childBox.getCenter(childCenter);
+            
+            if (frontOnly) {
+              // Hide elements that lie deep behind the neck center (positive Z is back)
+              child.visible = (childCenter.z <= center.z + 0.02);
+            } else {
+              child.visible = true;
+            }
+          }
+        });
+      }
+    };
+
+    // =========================================================================
+    // MODULE: Three.js EnvironmentManager
+    // =========================================================================
+    const EnvironmentManager = {
+      hdriUrl: 'https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/equirectangular/royal_esplanade_1k.hdr',
+      load(scene, renderer) {
+        new RGBELoader().load(this.hdriUrl, (texture) => {
+          texture.mapping = THREE.EquirectangularReflectionMapping;
+          scene.environment = texture;
+        });
+      }
+    };
+
+    // =========================================================================
+    // MODULE: Three.js SceneManager & Renderer
+    // =========================================================================
+    const SceneManager = {
+      scene: null, camera: null, renderer: null, width: 0, height: 0,
+      init(canvasEl) {
+        this.width = window.innerWidth; this.height = window.innerHeight;
+        this.scene = new THREE.Scene();
+        this.camera = new THREE.PerspectiveCamera(60, this.width / this.height, 0.1, 2000);
+        const dist = (this.height / 2) / Math.tan((60 * Math.PI / 180) / 2);
+        this.camera.position.set(0, 0, dist);
+        this.camera.lookAt(0, 0, 0);
+
+        this.renderer = new THREE.WebGLRenderer({ canvas: canvasEl, alpha: true, antialias: true });
+        this.renderer.setSize(this.width, this.height);
+        this.renderer.setPixelRatio(window.devicePixelRatio);
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.0;
+        
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        this.scene.add(ambientLight);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 2);
+        dirLight.position.set(50, 100, 50);
+        this.scene.add(dirLight);
+        const fillLight = new THREE.DirectionalLight(0xe0eaff, 1);
+        fillLight.position.set(-50, 0, 50);
+        this.scene.add(fillLight);
+
+        EnvironmentManager.load(this.scene, this.renderer);
+        window.addEventListener('resize', () => this.resize());
+      },
+      resize() {
+        this.width = window.innerWidth; this.height = window.innerHeight;
+        this.camera.aspect = this.width / this.height;
+        this.camera.updateProjectionMatrix();
+        const dist = (this.height / 2) / Math.tan((60 * Math.PI / 180) / 2);
+        this.camera.position.set(0, 0, dist);
+        this.renderer.setSize(this.width, this.height);
+      },
+      render() { this.renderer.render(this.scene, this.camera); },
+      getStats() { return { draws: this.renderer.info.render.calls, tris: this.renderer.info.render.triangles }; }
+    };
+
+    // =========================================================================
+    // MODULE: ModelManager
+    // =========================================================================
+    const ModelManager = {
+      loader: null, cache: {}, activeModels: {}, selectedPaths: {}, metadata: {},
+      init() { this.loader = new GLTFLoader(); },
+      
+      async loadGLB(path) {
+        console.log(`[ModelManager] Starting load for: ${path}`);
+        return new Promise((resolve, reject) => {
+          const cloneScene = (scene) => {
+            const cl = scene.clone();
+            cl.traverse(child => { if(child.isMesh && child.material) child.material = child.material.clone(); });
+            return cl;
+          };
+          
+          if(this.cache[path]) {
+            console.log(`[ModelManager] Cache hit for: ${path}`);
+            resolve(cloneScene(this.cache[path]));
+          } else {
+            this.loader.load(path, (gltf) => {
+              const bbox = new THREE.Box3().setFromObject(gltf.scene);
+              const size = new THREE.Vector3(); bbox.getSize(size);
+              console.log(`[ModelManager] Successfully loaded GLB: ${path}. Bounding Box Size:`, size);
+              
+              let vertices = 0, tris = 0, meshes = 0, materials = new Set();
+              gltf.scene.traverse(child => {
+                if (child.isMesh) {
+                  meshes++;
+                  vertices += child.geometry.attributes.position.count;
+                  if (child.geometry.index) tris += child.geometry.index.count / 3;
+                  else tris += child.geometry.attributes.position.count / 3;
+                  
+                  if (Array.isArray(child.material)) child.material.forEach(m => materials.add(m));
+                  else if (child.material) materials.add(child.material);
+                  
+                  child.material.transparent = true;
+                  child.material.userData.baseOpacity = child.material.opacity !== undefined ? child.material.opacity : 1.0;
+                }
+              });
+
+              this.metadata[path] = { vertices, tris, meshes, materialCount: materials.size, size };
+              this.cache[path] = gltf.scene;
+              resolve(cloneScene(gltf.scene));
+            }, (xhr) => {
+              if (xhr.total > 0) console.log(`[ModelManager] Loading ${path}: ${Math.round(xhr.loaded / xhr.total * 100)}%`);
+            }, (err) => {
+              console.error(`[ModelManager] Error loading GLB: ${path}`, err);
+              reject(err);
+            });
+          }
+        });
+      },
+
+      attachModel(anchorKey, path) {
+        this.selectedPaths[anchorKey] = path;
+        
+        // Remove existing model
+        if(this.activeModels[anchorKey]) {
+          const oldModel = this.activeModels[anchorKey]; SceneManager.scene.remove(oldModel);
+          oldModel.traverse(child => { if(child.isMesh && child.material) { if(Array.isArray(child.material)) child.material.forEach(m => m.dispose()); else child.material.dispose(); } });
+          this.activeModels[anchorKey] = null;
+        }
+        
+        if(!path) return;
+        
+        this.loadGLB(path).then(scene => {
+          if (this.selectedPaths[anchorKey] !== path) return;
+          
+          const classification = JewelleryAssetProcessor.classify(scene, path);
+          console.log(`[ModelManager] Asset Classified: ${classification}`);
+          
+          let modelToAttach = scene;
+          
+          if (classification === 'earring_pair' && anchorKey.includes('Ear')) {
+            const split = JewelleryAssetProcessor.splitEarringPair(scene);
+            modelToAttach = anchorKey === 'leftEar' ? split.left : split.right;
+          } else if (classification === 'single_earring' && anchorKey === 'rightEar') {
+            // Mirror single earring automatically on the right side
+            modelToAttach.scale.x = -1;
+          }
+          
+          if (anchorKey === 'neckCenter') {
+            JewelleryAssetProcessor.applyNecklaceCulling(modelToAttach, App.state.frontOnly);
+          }
+          
+          this.activeModels[anchorKey] = modelToAttach;
+          SceneManager.scene.add(modelToAttach);
+          
+          // Apply current material overrides immediately
+          const cal = CalibrationManager.getState(anchorKey);
+          this.updateMaterial(anchorKey, {
+            metalness: cal.metalness,
+            roughness: cal.roughness,
+            envMapIntensity: cal.envMapIntensity
+          });
+        }).catch(err => {
+          console.error(`[ModelManager] Failed to attach model ${path}:`, err);
+        });
+      },
+
+      updateMaterial(anchorKey, params) {
+        const model = this.activeModels[anchorKey];
+        if(!model) return;
+        model.traverse(child => {
+          if(child.isMesh && child.material) {
+            if(params.metalness !== undefined) child.material.metalness = params.metalness;
+            if(params.roughness !== undefined) child.material.roughness = params.roughness;
+            if(params.envMapIntensity !== undefined) child.material.envMapIntensity = params.envMapIntensity;
+          }
+        });
+      }
+    };
+
+    // =========================================================================
+    // MODULE: AnchorBinding (MediaPipe -> Three.js)
+    // =========================================================================
+    const AnchorBinding = {
+      _m4: null, _q: null,
+      init() { this._m4 = new THREE.Matrix4(); this._q = new THREE.Quaternion(); },
+      update(anchors, cw, ch) {
+        for(const k in ModelManager.activeModels) {
+          const model = ModelManager.activeModels[k];
+          const a = anchors[k];
+          if(!model || !a) continue;
+
+          // Fade Opacity based on Lifecycle State
+          model.traverse(child => {
+            if(child.isMesh && child.material) {
+              child.material.opacity = child.material.userData.baseOpacity * a.opacity;
+            }
+          });
+          model.visible = (a.opacity > 0.01);
+          if(!model.visible) continue;
+
+          const right = new THREE.Vector3(a.right.x, -a.right.y, -a.right.z);
+          const up = new THREE.Vector3(a.up.x, -a.up.y, -a.up.z);
+          const fwd = new THREE.Vector3(a.forward.x, -a.forward.y, -a.forward.z);
+          
+          this._m4.makeBasis(right, up, fwd);
+          this._q.setFromRotationMatrix(this._m4);
+          
+          model.quaternion.copy(this._q);
+          model.position.set(a.position.x - cw/2, -(a.position.y - ch/2), -a.position.z);
+          
+          // Apply individual axes scaling (Width, Height, Depth multipliers)
+          const cal = CalibrationManager.getState(k);
+          model.scale.set(
+            a.scale * 30 * cal.scale,
+            a.scale * 30 * cal.scale,
+            a.scale * 30 * cal.scale
+          );
+        }
+      }
+    };
+
+    // =========================================================================
+    // MODULE: 2D OverlayRenderer (Gizmos & Colliders)
+    // =========================================================================
+    const OverlayRenderer = {
+      canvas: null, ctx: null, cw:0, ch:0, dw:0, dh:0, ox:0, oy:0, vr:16/9, sl: Array.from({length:478}, ()=>MathUtils.vec3()),
+      init(canvasEl) { this.canvas=canvasEl; this.ctx=canvasEl.getContext('2d'); this.resize(); },
+      resize() {
+        if(App.state.frozen) return;
+        this.canvas.width=window.innerWidth; this.canvas.height=window.innerHeight; this.cw=this.canvas.width; this.ch=this.canvas.height;
+        const cr = this.cw/this.ch;
+        if(cr>this.vr) { this.dw=this.cw; this.dh=this.cw/this.vr; this.ox=0; this.oy=(this.ch-this.dh)/2; }
+        else { this.dw=this.ch*this.vr; this.dh=this.ch; this.ox=(this.cw-this.dw)/2; this.oy=0; }
+      },
+      project(lm) {
+        const mirror = CalibrationManager.mirrorWebcam;
+        for(let i=0;i<lm.length;i++) {
+          let px = lm[i].x * this.dw + this.ox; this.sl[i].x = mirror ? this.cw - px : px;
+          this.sl[i].y = lm[i].y * this.dh + this.oy; this.sl[i].z = lm[i].z * this.dw;
+        }
+        return this.sl;
+      },
+      drawBackground(img, videoCanvas) {
+        if(img.videoWidth>0) this.vr = img.videoWidth/img.videoHeight;
+        this.resize(); 
+        const ctx = videoCanvas.getContext('2d');
+        videoCanvas.width = this.cw; videoCanvas.height = this.ch;
+        ctx.clearRect(0,0,this.cw,this.ch); ctx.save();
+        if(CalibrationManager.mirrorWebcam) { ctx.translate(this.cw,0); ctx.scale(-1,1); }
+        ctx.drawImage(img, this.ox, this.oy, this.dw, this.dh); ctx.restore();
+      },
+      clear() { this.ctx.clearRect(0,0,this.cw,this.ch); },
+      
+      drawGizmo(anchor, isSelected) {
+        if(anchor.opacity <= 0.01 || !App.state.showGuides) return;
+        const ctx = this.ctx, px = anchor.position.x, py = anchor.position.y, l = 30*anchor.scale, op = anchor.opacity;
+        ctx.lineWidth = isSelected ? 4 : 2;
+        ctx.strokeStyle=`rgba(239,68,68,${op})`; ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(px+anchor.right.x*l, py+anchor.right.y*l); ctx.stroke();
+        ctx.strokeStyle=`rgba(16,185,129,${op})`; ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(px+anchor.up.x*l, py+anchor.up.y*l); ctx.stroke();
+        ctx.strokeStyle=`rgba(59,130,246,${op})`; ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(px+anchor.forward.x*l, py+anchor.forward.y*l); ctx.stroke();
+        ctx.beginPath(); ctx.arc(px,py, 4, 0, 2*Math.PI); ctx.fillStyle = `rgba(255,255,255,${op})`; ctx.fill();
+        ctx.strokeStyle = AnchorLifecycleManager.getStateColor(anchor.state, op); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px,py, 10, 0, 2*Math.PI); ctx.stroke();
+        if (isSelected) { ctx.strokeStyle='rgba(217, 70, 239, 0.8)'; ctx.setLineDash([4,4]); ctx.beginPath(); ctx.arc(px,py, 40*anchor.scale, 0, 2*Math.PI); ctx.stroke(); ctx.setLineDash([]); }
+      },
+
+      drawColliders(anchors) {
+        if (!App.state.showGuides) return;
+        const ctx = this.ctx; ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.setLineDash([2,4]);
+        
+        // Draw Ear Colliders
+        ['leftEar', 'rightEar'].forEach(k => {
+          const a = anchors[k]; if (a && a.opacity > 0.1) {
+            ctx.beginPath(); ctx.arc(a.position.x, a.position.y, 25 * a.scale, 0, 2*Math.PI); ctx.stroke();
+          }
+        });
+        
+        // Draw Neck Collider
+        const n = anchors['neckCenter']; if (n && n.opacity > 0.1) {
+          ctx.beginPath(); ctx.arc(n.position.x, n.position.y, 60 * n.scale, 0, 2*Math.PI); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+    };
+
+    // =========================================================================
+    // MODULE: UIManager
+    // =========================================================================
+    const UIManager = {
+      panel: null, body: null, dragHandle: null, isDragging: false, dragStart: {x:0, y:0}, panelStart: {x:0, y:0},
+      models: { earrings: ['3d-earring.glb', '3d-jewelry-earring.glb', '3d-jewelry-earring-2.glb'], necklaces: ['3d-chain-necklace.glb', '3d-gold-necklace.glb'] },
+      init() {
+        this.panel = document.getElementById('calib-toolbox'); this.body = document.getElementById('calib-body'); this.dragHandle = document.getElementById('calib-drag-handle');
+        this.dragHandle.addEventListener('mousedown', (e) => { this.isDragging = true; this.dragStart = {x: e.clientX, y: e.clientY}; const rect = this.panel.getBoundingClientRect(); this.panelStart = {x: rect.left, y: rect.top}; });
+        window.addEventListener('mousemove', (e) => { if(this.isDragging) { this.panel.style.left = (this.panelStart.x + e.clientX - this.dragStart.x) + 'px'; this.panel.style.top = (this.panelStart.y + e.clientY - this.dragStart.y) + 'px'; this.panel.style.right = 'auto'; } });
+        window.addEventListener('mouseup', () => this.isDragging = false);
+        document.getElementById('json-upload').addEventListener('change', (e) => { const file = e.target.files[0]; if(file) { const reader = new FileReader(); reader.onload = (ev) => this.importConfig(ev.target.result); reader.readAsText(file); } });
+        this.buildControls();
+      },
+      toggle() {
+        App.state.calibMode = !App.state.calibMode; this.panel.classList.toggle('hidden', !App.state.calibMode);
+        document.getElementById('calib-badge').classList.toggle('visible', App.state.calibMode);
+        if(App.state.calibMode) this.buildControls();
+      },
+      buildControls() {
+        this.body.innerHTML = ''; const state = CalibrationManager.getState(CalibrationManager.selectedAnchor);
+        let html = `<div class="anchor-selector">`;
+        Object.keys(AnchorManager.anchors).forEach(k => { const lk = CalibrationManager.getState(k).locked ? 'locked' : ''; const act = CalibrationManager.selectedAnchor === k ? 'active' : ''; html += `<div class="anchor-tab ${act} ${lk}" data-anchor="${k}">${k}</div>`; });
+        html += `</div>`;
+        
+        // Model Browser
+        const currentPath = ModelManager.selectedPaths[CalibrationManager.selectedAnchor];
+        html += `<div style="color:var(--accent-cyan); font-weight:bold; margin-bottom:8px; font-size:10px; font-family:var(--font-mono);">Attach GLB to ${CalibrationManager.selectedAnchor}</div>`;
+        html += `<div class="model-browser"><div class="model-card ${!currentPath ? 'active' : ''}" data-model="none"><div class="model-icon">🚫</div><div class="model-name">None</div></div>`;
+        const list = CalibrationManager.selectedAnchor.includes('Ear') ? this.models.earrings : this.models.necklaces;
+        list.forEach(m => {
+          const fullPath = `Assets/${m}`;
+          const act = currentPath === fullPath ? 'active' : '';
+          html += `<div class="model-card ${act}" data-model="${fullPath}"><div class="model-icon">💎</div><div class="model-name">${m.replace('.glb','')}</div></div>`;
+        });
+        html += `</div>`;
+
+        const makeSlider = (id, label, min, max, val, step) => `<div class="control-row"><span class="control-label">${label}</span><input type="range" id="sl-${id}" min="${min}" max="${max}" step="${step}" value="${val}"><input type="number" id="num-${id}" value="${val}" step="${step}"></div>`;
+        
+        // Pipeline Controls
+        html += `<div class="control-group"><div style="color:var(--accent-magenta); font-weight:bold; margin-bottom:8px; font-size:10px; font-family:var(--font-mono);">Geometry Pipeline</div>
+          <div class="btn-row">
+            <button class="btn" id="btn-autopivot">Auto Pivot</button>
+            <button class="btn" id="btn-autosplit">Auto Split Pair</button>
+          </div>
+          ${makeSlider('ox', 'Offset X', -100, 100, state.offset.x, 0.5)}${makeSlider('oy', 'Offset Y', -100, 100, state.offset.y, 0.5)}${makeSlider('oz', 'Offset Z', -100, 100, state.offset.z, 0.5)}
+          ${makeSlider('rx', 'Rotate X', -180, 180, state.rotation.x, 1)}${makeSlider('ry', 'Rotate Y', -180, 180, state.rotation.y, 1)}${makeSlider('rz', 'Rotate Z', -180, 180, state.rotation.z, 1)}${makeSlider('sc', 'Overall Scale', 0.1, 5, state.scale, 0.05)}
+        </div>`;
+
+        // Necklace Culling Override
+        if (CalibrationManager.selectedAnchor === 'neckCenter') {
+          html += `<div class="control-group" style="padding-top:6px;">
+            <div style="color:var(--accent-orange); font-weight:bold; margin-bottom:8px; font-size:10px; font-family:var(--font-mono);">Necklace Culling</div>
+            <div class="toggle-row"><input type="checkbox" id="chk-cull" ${App.state.frontOnly?'checked':''}> <label for="chk-cull">Show Front Only</label></div>
+          </div>`;
+        }
+
+        // Material Overrides
+        html += `<div class="control-group" style="padding-top:6px;">
+          <div style="color:var(--accent-yellow); font-weight:bold; margin-bottom:8px; font-size:10px; font-family:var(--font-mono);">Material Override</div>
+          ${makeSlider('mat-m', 'Metalness', 0, 1, state.metalness, 0.01)}${makeSlider('mat-r', 'Roughness', 0, 1, state.roughness, 0.01)}${makeSlider('mat-e', 'Env Light', 0, 3, state.envMapIntensity, 0.1)}
+        </div>`;
+
+        // Bounding Box / Mesh stats
+        if (currentPath && ModelManager.metadata[currentPath]) {
+          const meta = ModelManager.metadata[currentPath];
+          html += `<div class="control-group" style="padding-top:6px;"><div style="color:var(--text-dim); font-weight:bold; margin-bottom:6px; font-size:9px; font-family:var(--font-mono);">Asset Stats</div>
+            <div class="debug-row"><span class="debug-label">Vertices</span><span class="debug-value">${meta.vertices}</span></div>
+            <div class="debug-row"><span class="debug-label">Triangles</span><span class="debug-value">${meta.tris}</span></div>
+            <div class="debug-row"><span class="debug-label">Meshes</span><span class="debug-value">${meta.meshes}</span></div>
+            <div class="debug-row"><span class="debug-label">Materials</span><span class="debug-value">${meta.materialCount}</span></div>
+          </div>`;
+        }
+
+        // Export/Import JSON Config
+        html += `<div class="control-group" style="padding-top:6px;"><div style="color:var(--accent-cyan); font-weight:bold; margin-bottom:8px; font-size:10px; font-family:var(--font-mono);">Config profile</div>
+          <div class="btn-row">
+            <button class="btn" id="btn-export">Export Config</button>
+            <button class="btn" id="btn-import">Import Config</button>
+          </div>
+        </div>`;
+
+        html += `<div class="control-group" style="padding-top:6px;"><div class="toggle-row"><input type="checkbox" id="tg-mirror" ${CalibrationManager.mirrorWebcam?'checked':''}> <label>Mirror Webcam Feed</label></div><div class="toggle-row"><input type="checkbox" id="tg-guides" ${App.state.showGuides?'checked':''}> <label>Show Math Gizmos</label></div></div>`;
+        this.body.innerHTML = html; this.bindEvents(state);
+      },
+      
+      bindEvents(state) {
+        document.querySelectorAll('.anchor-tab').forEach(el => { el.addEventListener('click', () => { CalibrationManager.selectedAnchor = el.dataset.anchor; this.buildControls(); }); });
+        document.querySelectorAll('.model-card').forEach(el => { 
+          el.addEventListener('click', () => { 
+            const path = el.dataset.model; 
+            if(path === 'none') ModelManager.attachModel(CalibrationManager.selectedAnchor, null);
+            else ModelManager.attachModel(CalibrationManager.selectedAnchor, path);
+            this.buildControls(); 
+          }); 
+        });
+
+        // Pipeline controls
+        document.getElementById('btn-autopivot')?.addEventListener('click', () => {
+          const model = ModelManager.activeModels[CalibrationManager.selectedAnchor];
+          if (model) { JewelleryAssetProcessor.autoPivot(model); console.log("[AssetProcessor] Pivot corrected."); }
+        });
+        document.getElementById('btn-autosplit')?.addEventListener('click', () => {
+          const path = ModelManager.selectedPaths[CalibrationManager.selectedAnchor];
+          if (path && CalibrationManager.selectedAnchor.includes('Ear')) {
+            ModelManager.attachModel('leftEar', path);
+            ModelManager.attachModel('rightEar', path);
+            this.buildControls();
+          }
+        });
+
+        const bindSlider = (id, obj, key, cb) => { const sl = document.getElementById(`sl-${id}`), num = document.getElementById(`num-${id}`); sl.addEventListener('input', e => { const v=parseFloat(e.target.value); num.value=v; obj[key]=v; CalibrationManager.save(); if(cb) cb(); }); num.addEventListener('input', e => { const v=parseFloat(e.target.value); sl.value=v; obj[key]=v; CalibrationManager.save(); if(cb) cb(); }); };
+        bindSlider('ox', state.offset, 'x'); bindSlider('oy', state.offset, 'y'); bindSlider('oz', state.offset, 'z'); bindSlider('rx', state.rotation, 'x'); bindSlider('ry', state.rotation, 'y'); bindSlider('rz', state.rotation, 'z'); bindSlider('sc', state, 'scale');
+        
+        const updateMat = () => { ModelManager.updateMaterial(CalibrationManager.selectedAnchor, { metalness: state.metalness, roughness: state.roughness, envMapIntensity: state.envMapIntensity }); };
+        bindSlider('mat-m', state, 'metalness', updateMat); bindSlider('mat-r', state, 'roughness', updateMat); bindSlider('mat-e', state, 'envMapIntensity', updateMat);
+
+        if (document.getElementById('chk-cull')) {
+          document.getElementById('chk-cull').addEventListener('change', e => {
+            App.state.frontOnly = e.target.checked;
+            const model = ModelManager.activeModels['neckCenter'];
+            if (model) JewelleryAssetProcessor.applyNecklaceCulling(model, App.state.frontOnly);
+          });
+        }
+
+        document.getElementById('btn-export').addEventListener('click', () => this.exportConfig());
+        document.getElementById('btn-import').addEventListener('click', () => document.getElementById('json-upload').click());
+
+        document.getElementById('tg-mirror').addEventListener('change', e => { CalibrationManager.mirrorWebcam = e.target.checked; });
+        document.getElementById('tg-guides').addEventListener('change', e => { App.state.showGuides = e.target.checked; });
+      },
+
+      exportConfig() {
+        const config = {
+          anchor: CalibrationManager.selectedAnchor,
+          transform: CalibrationManager.getState(CalibrationManager.selectedAnchor),
+          frontOnly: App.state.frontOnly
+        };
+        const blob = new Blob([JSON.stringify(config, null, 2)], {type: 'application/json'});
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `config_${CalibrationManager.selectedAnchor}.json`; a.click();
+      },
+
+      importConfig(jsonStr) {
+        try {
+          const config = JSON.parse(jsonStr);
+          if (config.anchor && config.transform) {
+            const state = CalibrationManager.getState(config.anchor);
+            Object.assign(state, config.transform);
+            if (config.frontOnly !== undefined) App.state.frontOnly = config.frontOnly;
+            CalibrationManager.save();
+            this.buildControls();
+            console.log(`[Config] Successfully loaded configuration for: ${config.anchor}`);
+          }
+        } catch(e) { alert("Invalid Configuration JSON"); }
+      }
+    };
+
+    // =========================================================================
+    // MODULE: FaceTracker (MediaPipe)
+    // =========================================================================
+    const FaceTracker = {
+      trackingLost: true, _smoothed: Array.from({length:478}, ()=>MathUtils.vec3()),
+      async init(videoEl, onRes) {
+        const fm = new FaceMesh({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}` });
+        fm.setOptions({ maxNumFaces:1, refineLandmarks:true, minDetectionConfidence:0.6, minTrackingConfidence:0.6 });
+        fm.onResults(res => {
+          if(!res.multiFaceLandmarks || res.multiFaceLandmarks.length===0) { this.trackingLost=true; onRes(res, null, null); return; }
+          const raw = res.multiFaceLandmarks[0];
+          if(this.trackingLost) { for(let i=0;i<478;i++) MathUtils.copyVec3(raw[i], this._smoothed[i]); this.trackingLost=false; }
+          else { for(let i=0;i<478;i++){ this._smoothed[i].x = 0.18*raw[i].x + 0.82*this._smoothed[i].x; this._smoothed[i].y = 0.18*raw[i].y + 0.82*this._smoothed[i].y; this._smoothed[i].z = 0.18*raw[i].z + 0.82*this._smoothed[i].z; } }
+          onRes(res, this._smoothed, raw);
+        });
+        const cam = new Camera(videoEl, { onFrame: async () => { if(!App.state.frozen) await fm.send({image:videoEl}); }, width:1280, height:720 });
+        await cam.start();
+      }
+    };
+
+    // =========================================================================
+    // MODULE: App (Pipeline)
+    // =========================================================================
+    const App = {
+      state: { calibMode: false, frozen: false, showGuides: false, hiddenUI: false, frontOnly: false },
+      _frameCount: 0, _fpsTime: 0, _fps: 0, _threeFps: 0, _threeFrameCount: 0, _threeFpsTime: 0,
+
+      async init() {
+        CalibrationManager.init(); AnchorManager.init(); AnchorBinding.init(); UIManager.init(); ModelManager.init();
+        OverlayRenderer.init(document.getElementById('overlay_canvas'));
+        SceneManager.init(document.getElementById('three_canvas'));
+        
+        window.addEventListener('keydown', e => this._onKey(e));
+        
+        try {
+          const videoEl = document.getElementById('webcam');
+          await FaceTracker.init(videoEl, (res, sm, raw) => this._onFaceFrame(res, sm, raw));
+          document.getElementById('loading-overlay').classList.add('fade-out');
+          document.getElementById('val-status').textContent = 'Tracking Engine Active';
+          document.getElementById('status-dot').classList.add('active');
+          this._fpsTime = performance.now();
+          this._threeFpsTime = performance.now();
+          this._renderLoop();
+        } catch(e) { console.error(e); }
+      },
+      _onFaceFrame(res, sm, rawLM) {
+        const frameStart = performance.now(); this._frameCount++;
+        if (frameStart - this._fpsTime >= 1000) { this._fps = Math.round((this._frameCount * 1000) / (frameStart - this._fpsTime)); this._frameCount = 0; this._fpsTime = frameStart; document.getElementById('val-fps').textContent = this._fps; }
+        if(res.image) OverlayRenderer.drawBackground(res.image, document.getElementById('video_canvas'));
+        
+        OverlayRenderer.clear();
+        if(sm) {
+          const sl = OverlayRenderer.project(sm);
+          AnchorManager.update(sl, rawLM);
+          document.getElementById('val-detected').textContent = 'YES'; document.getElementById('val-detected').className = 'debug-value success';
+        } else {
+           document.getElementById('val-detected').textContent = 'NO'; document.getElementById('val-detected').className = 'debug-value warning';
+           for(const k in AnchorManager.anchors) AnchorLifecycleManager.update(AnchorManager.anchors[k], CONFIDENCE.LOST, false);
+        }
+        
+        // 2D Debug Overlay
+        if(!this.state.hiddenUI) {
+          for(const k in AnchorManager.anchors) {
+            OverlayRenderer.drawGizmo(AnchorManager.anchors[k], this.state.calibMode && k === CalibrationManager.selectedAnchor);
+            const el = document.getElementById(`state-${k}`); if(el) { el.textContent = AnchorManager.anchors[k].state; el.className = 'debug-value ' + AnchorLifecycleManager.getStateCSSClass(AnchorManager.anchors[k].state); }
+          }
+          OverlayRenderer.drawColliders(AnchorManager.anchors);
+        }
+      },
+      _renderLoop() {
+        requestAnimationFrame(() => this._renderLoop());
+        
+        // 1. Sync Three.js with tracking
+        AnchorBinding.update(AnchorManager.anchors, OverlayRenderer.cw, OverlayRenderer.ch);
+        
+        // 2. Render WebGL
+        SceneManager.render();
+        
+        // 3. Stats
+        const t = performance.now(); this._threeFrameCount++;
+        if (t - this._threeFpsTime >= 1000) {
+          document.getElementById('val-renderfps').textContent = Math.round((this._threeFrameCount * 1000) / (t - this._threeFpsTime));
+          const stats = SceneManager.getStats();
+          document.getElementById('val-draws').textContent = stats.draws;
+          document.getElementById('val-tris').textContent = stats.tris;
+          this._threeFrameCount = 0; this._threeFpsTime = t;
+        }
+      },
+      _onKey(e) {
+        if(e.target.tagName === 'INPUT') return;
+        const key = e.key.toLowerCase();
+        if (this.state.calibMode && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+          e.preventDefault(); let state = CalibrationManager.getState(CalibrationManager.selectedAnchor), amt = e.shiftKey ? 10 : 1;
+          if(key==='arrowup') state.offset.y -= amt; if(key==='arrowdown') state.offset.y += amt; if(key==='arrowleft') state.offset.x -= amt; if(key==='arrowright') state.offset.x += amt; 
+          UIManager.buildControls(); CalibrationManager.save(); return;
+        }
+        switch(key) {
+          case 'c': UIManager.toggle(); break;
+          case 'f':
+          case ' ': e.preventDefault(); this.state.frozen = !this.state.frozen; document.getElementById('frozen-badge').classList.toggle('visible', this.state.frozen); break;
+          case 'h': this.state.hiddenUI = !this.state.hiddenUI; document.querySelectorAll('.glass-panel').forEach(el => el.classList.toggle('fast-hidden', this.state.hiddenUI)); break;
+        }
+      }
+    };
+
+    window.addEventListener('DOMContentLoaded', () => App.init());
+  </script>
+</body>
+</html>
